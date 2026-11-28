@@ -36,6 +36,9 @@ memory_limit = %d
 	if s.Cron != "" {
 		out += "cron = " + tomlString(s.Cron) + "\n"
 	}
+	if len(s.Domains) > 0 {
+		out += "domains = " + tomlString(strings.Join(s.Domains, ",")) + "\n"
+	}
 	return out
 }
 
@@ -203,6 +206,14 @@ func resolve(s service) (service, error) {
 			return s, err
 		}
 		s.Cron, s.Port = v, 0
+	}
+	if v := cfg["domains"]; v != "" {
+		s.Domains = nil
+		for _, d := range strings.Split(v, ",") {
+			if d = strings.ToLower(strings.TrimSpace(d)); d != "" {
+				s.Domains = append(s.Domains, d)
+			}
+		}
 	}
 	envRaw, err := os.ReadFile(envFilePath(s.Name))
 	if err != nil {

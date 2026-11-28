@@ -23,4 +23,6 @@ orbital log <name>
 orbital remove <name>
 orbital db add <type> [flags]
 orbital bucket add <name> [--port <port>]
+orbital proxy start               start the HTTPS reverse proxy for configured domains
+orbital stop proxy                stop the proxy
 ```

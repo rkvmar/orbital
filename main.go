@@ -50,6 +50,10 @@ func main() {
 		err = cmdRemove(os.Args[2:])
 	case "db":
 		err = cmdDB(os.Args[2:])
+	case "proxy":
+		err = cmdProxy(os.Args[2:])
+	case "_proxy":
+		err = cmdProxyServe(os.Args[2:])
 	case "bucket":
 		err = cmdBucket(os.Args[2:])
 	case "_bucket-serve":
@@ -81,7 +85,8 @@ func usage() {
   orbital run <name>                run a service once in the foreground
   orbital remove <name>             delete a service
   orbital db add <type> [flags]     add a database as a service (installs binaries if needed)
-   orbital bucket add <name> [flags] add a file storage bucket
+  orbital bucket add <name> [flags] add a file storage bucket
+  orbital proxy start               start the HTTPS reverse proxy for configured domains
 `)
 }
 
@@ -108,7 +113,7 @@ func cmdUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
-	if s.Kind == "db" || s.Kind == "bucket" {
+	if s.Kind == "db" || s.Kind == "bucket" || s.Kind == "proxy" {
 		resolved, err := resolve(s)
 		if err != nil {
 			return err
@@ -354,6 +359,52 @@ func cmdStart(args []string) error {
 	} else {
 		fmt.Printf("Started %s on port %d, pid %d.\n", s.Name, s.Port, pid)
 	}
+	return nil
+}
+
+func cmdProxy(args []string) error {
+	if len(args) != 1 || args[0] != "start" {
+		return fmt.Errorf("usage: orbital proxy start")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if _, err := loadService("proxy"); err != nil {
+		s := service{Name: "proxy", Kind: "proxy", Port: 443,
+			StartCmd: shellQuote(exe) + " _proxy"}
+		if err := os.MkdirAll(serviceDir("proxy"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(configPath("proxy"), []byte(defaultConfig(s)), 0o644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(envFilePath("proxy"), nil, 0o644); err != nil {
+			return err
+		}
+		if err := saveService(s); err != nil {
+			return err
+		}
+	}
+	s, err := loadService("proxy")
+	if err != nil {
+		return err
+	}
+	if alive(s.PID) {
+		fmt.Println("proxy is already running.")
+		return nil
+	}
+	s.StartCmd = shellQuote(exe) + " _proxy"
+	pid, err := startProcess(s, serviceWorkDir(s), filepath.Join(serviceDir("proxy"), "log.txt"))
+	if err != nil {
+		return err
+	}
+	s.PID, s.StartedAt = pid, time.Now()
+	if err := saveService(s); err != nil {
+		_ = stopProcess(pid)
+		return err
+	}
+	fmt.Printf("Started proxy, pid %d.\n", pid)
 	return nil
 }
 

@@ -19,6 +19,7 @@ type service struct {
 	PID            int               `json:"pid"`
 	RootDir        string            `json:"rootDir,omitempty"`
 	Cron           string            `json:"cron,omitempty"`
+	Domains        []string          `json:"domains,omitempty"`
 	RestartOnCrash bool              `json:"restartOnCrash,omitempty"`
 	MemoryLimitMB  int               `json:"memoryLimitMB,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
@@ -46,7 +47,7 @@ func repoWorkDir(s service) string {
 }
 
 func serviceWorkDir(s service) string {
-	if s.Kind == "db" || s.Kind == "bucket" {
+	if s.Kind == "db" || s.Kind == "bucket" || s.Kind == "proxy" {
 		return serviceDir(s.Name)
 	}
 	return repoWorkDir(s)
