@@ -83,7 +83,15 @@ func startProcess(s service, dir, logPath string) (int, error) {
 	}
 	defer f.Close()
 
-	cmd := exec.Command("/bin/sh", "-c", startScript(s))
+	name, args := "/bin/sh", []string{"-c", startScript(s)}
+	if s.Cron != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return 0, err
+		}
+		name, args = exe, []string{"_cron", s.Name}
+	}
+	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
 	if s.Port != 0 {

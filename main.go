@@ -42,10 +42,18 @@ func main() {
 		err = cmdStop(os.Args[2:])
 	case "start":
 		err = cmdStart(os.Args[2:])
+	case "run":
+		err = cmdRun(os.Args[2:])
+	case "_cron":
+		err = cmdCron(os.Args[2:])
 	case "remove":
 		err = cmdRemove(os.Args[2:])
 	case "db":
 		err = cmdDB(os.Args[2:])
+	case "bucket":
+		err = cmdBucket(os.Args[2:])
+	case "_bucket-serve":
+		err = cmdBucketServe(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 		return
@@ -70,8 +78,10 @@ func usage() {
   orbital log <name>                show a service's logs
   orbital stop <name>               stop a service
   orbital start <name>              start a stopped service
+  orbital run <name>                run a service once in the foreground
   orbital remove <name>             delete a service
   orbital db add <type> [flags]     add a database as a service (installs binaries if needed)
+   orbital bucket add <name> [flags] add a file storage bucket
 `)
 }
 
@@ -98,7 +108,7 @@ func cmdUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
-	if s.Kind == "db" {
+	if s.Kind == "db" || s.Kind == "bucket" {
 		resolved, err := resolve(s)
 		if err != nil {
 			return err
@@ -162,12 +172,18 @@ func deploy(url, name string) error {
 	if err != nil {
 		return fmt.Errorf("clone failed: %w\n%s", err, out)
 	}
-	st, err := detectStack(repo)
+	cfg := parseConfig(string(configRaw))
+	root, err := cleanRootDir(cfg["dir"])
+	if err != nil {
+		return err
+	}
+	workDir := filepath.Join(repo, root)
+	st, err := detectStack(workDir)
 	if err != nil {
 		return err
 	}
 	s := service{Name: name, URL: url, Language: st.name, BuildCmd: st.buildCmd,
-		StartCmd: st.startCmd, Port: detectPort(repo), Env: env}
+		StartCmd: st.startCmd, Port: detectPort(workDir), Env: env, RootDir: root, Cron: cfg["cron"]}
 	if len(configRaw) == 0 {
 		configRaw = []byte(defaultConfig(s))
 	}
@@ -187,7 +203,7 @@ func deploy(url, name string) error {
 	logPath := filepath.Join(dir, "log.txt")
 	if s.BuildCmd != "" {
 		fmt.Printf("Building %s (%s)...\n", name, s.Language)
-		if err := runLogged(repo, logPath, s.Env, "/bin/sh", "-c", s.BuildCmd); err != nil {
+		if err := runLogged(repoWorkDir(s), logPath, s.Env, "/bin/sh", "-c", s.BuildCmd); err != nil {
 			return fmt.Errorf("build failed (see %s): %w", logPath, err)
 		}
 	}
@@ -196,7 +212,7 @@ func deploy(url, name string) error {
 	} else {
 		fmt.Printf("Starting %s on port %d...\n", name, s.Port)
 	}
-	pid, err := startProcess(s, repo, logPath)
+	pid, err := startProcess(s, repoWorkDir(s), logPath)
 	if err != nil {
 		return fmt.Errorf("start failed: %w", err)
 	}
@@ -339,6 +355,38 @@ func cmdStart(args []string) error {
 		fmt.Printf("Started %s on port %d, pid %d.\n", s.Name, s.Port, pid)
 	}
 	return nil
+}
+
+func cmdRun(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: orbital run <name>")
+	}
+	s, err := loadService(args[0])
+	if err != nil {
+		return err
+	}
+	return runLogged(repoWorkDir(s), filepath.Join(serviceDir(s.Name), "log.txt"), s.Env, "/bin/sh", "-c", s.StartCmd)
+}
+
+func cmdCron(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: orbital _cron <name>")
+	}
+	s, err := loadService(args[0])
+	if err != nil {
+		return err
+	}
+	logPath := filepath.Join(serviceDir(s.Name), "log.txt")
+	for {
+		next, err := nextCron(s.Cron, time.Now())
+		if err != nil {
+			return err
+		}
+		time.Sleep(time.Until(next))
+		if err := runLogged(repoWorkDir(s), logPath, s.Env, "/bin/sh", "-c", s.StartCmd); err != nil {
+			fmt.Fprintf(os.Stderr, "orbital: cron run failed: %v\n", err)
+		}
+	}
 }
 
 func cmdRemove(args []string) error {

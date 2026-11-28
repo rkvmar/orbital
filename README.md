@@ -17,8 +17,10 @@ orbital config <name>
 orbital env <name>
 orbital stop <name>
 orbital start <name>
+orbital run <name>
 orbital status
 orbital log <name>
 orbital remove <name>
 orbital db add <type> [flags]
+orbital bucket add <name> [--port <port>]
 ```

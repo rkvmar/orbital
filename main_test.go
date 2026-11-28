@@ -179,6 +179,7 @@ func TestExpandEnvRefs(t *testing.T) {
 	for _, s := range []service{
 		{Name: "postgres", Kind: "db", URL: "postgres://u:p@localhost:5433/postgres"},
 		{Name: "my-app", URL: "https://example.com/app.git"},
+		{Name: "photos", Kind: "bucket", URL: "http://localhost:9000"},
 	} {
 		if err := saveService(s); err != nil {
 			t.Fatal(err)
@@ -186,6 +187,7 @@ func TestExpandEnvRefs(t *testing.T) {
 	}
 	got := expandEnvRefs(map[string]string{
 		"DATABASE_URL": "$POSTGRES_URL$",
+		"BUCKET_URL":   "$PHOTOS_URL$",
 		"NESTED":       "prefix=$MY-APP_URL$ suffix",
 		"LOWER":        "$postgres_url$",
 		"UNKNOWN":      "$NOPE_URL$",
@@ -193,6 +195,7 @@ func TestExpandEnvRefs(t *testing.T) {
 	})
 	want := map[string]string{
 		"DATABASE_URL": "postgres://u:p@localhost:5433/postgres",
+		"BUCKET_URL":   "http://localhost:9000",
 		"NESTED":       "prefix=https://example.com/app.git suffix",
 		"LOWER":        "postgres://u:p@localhost:5433/postgres",
 		"UNKNOWN":      "$NOPE_URL$",
@@ -263,6 +266,44 @@ func main() { listen(":8081") }
 	}
 	if got := detectPort(dir); got != 8081 {
 		t.Errorf("detectPort = %d, want 8081", got)
+	}
+}
+
+func TestRootDirResolve(t *testing.T) {
+	t.Setenv("ORBITAL_HOME", t.TempDir())
+	sub := filepath.Join(serviceDir("demo"), "repo", "poller")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkg := `{"scripts":{"start":"node dist/index.js"}}`
+	if err := os.WriteFile(filepath.Join(sub, "package.json"), []byte(pkg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envFilePath("demo"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath("demo"), []byte("dir = \"poller\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolve(service{Name: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RootDir != "poller" || got.StartCmd != "npm run start" || repoWorkDir(got) != sub {
+		t.Fatalf("unexpected resolved service: %+v", got)
+	}
+	if err := os.WriteFile(configPath("demo"), []byte("dir = \"../outside\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve(service{Name: "demo"}); err == nil {
+		t.Fatal("resolve accepted an escaping dir")
+	}
+}
+
+func TestDefaultConfigDirAndCron(t *testing.T) {
+	cfg := parseConfig(defaultConfig(service{Name: "demo", RootDir: "poller", Cron: "30 10 * * *"}))
+	if cfg["dir"] != "poller" || cfg["cron"] != "30 10 * * *" {
+		t.Fatalf("unexpected config: %v", cfg)
 	}
 }
 

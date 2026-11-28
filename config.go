@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func configPath(name string) string {
@@ -19,7 +20,7 @@ func envFilePath(name string) string {
 }
 
 func defaultConfig(s service) string {
-	return fmt.Sprintf(`url = %s
+	out := fmt.Sprintf(`url = %s
 # port = 0 means the service does not listen on a port
 port = %d
 build = %s
@@ -29,6 +30,25 @@ restart_on_crash = %t
 # memory_limit is in MB (0 = unlimited)
 memory_limit = %d
 `, tomlString(s.URL), s.Port, tomlString(s.BuildCmd), tomlString(s.StartCmd), tomlString(s.Language), s.RestartOnCrash, s.MemoryLimitMB)
+	if s.RootDir != "" {
+		out += "dir = " + tomlString(s.RootDir) + "\n"
+	}
+	if s.Cron != "" {
+		out += "cron = " + tomlString(s.Cron) + "\n"
+	}
+	return out
+}
+
+// cleanRootDir keeps a configured build directory inside the cloned repo.
+func cleanRootDir(v string) (string, error) {
+	clean := filepath.Clean(v)
+	if clean == "." {
+		return "", nil
+	}
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid dir %q (must stay inside the repo)", v)
+	}
+	return clean, nil
 }
 
 func tomlString(v string) string {
@@ -123,18 +143,25 @@ func trimQuotes(v string) string {
 }
 
 func resolve(s service) (service, error) {
-	repo := filepath.Join(serviceDir(s.Name), "repo")
+	cfgRaw, err := os.ReadFile(configPath(s.Name))
+	if err != nil {
+		return s, err
+	}
+	cfg := parseConfig(string(cfgRaw))
+	if v := cfg["dir"]; v != "" {
+		root, err := cleanRootDir(v)
+		if err != nil {
+			return s, err
+		}
+		s.RootDir = root
+	}
+	repo := repoWorkDir(s)
 	if st, err := detectStack(repo); err == nil {
 		s.Language, s.BuildCmd, s.StartCmd = st.name, st.buildCmd, st.startCmd
 	}
 	if p := detectPort(repo); p != 0 {
 		s.Port = p
 	}
-	cfgRaw, err := os.ReadFile(configPath(s.Name))
-	if err != nil {
-		return s, err
-	}
-	cfg := parseConfig(string(cfgRaw))
 	if v := cfg["url"]; v != "" {
 		s.URL = v
 	}
@@ -154,6 +181,9 @@ func resolve(s service) (service, error) {
 		}
 		s.Port = p
 	}
+	if s.Kind == "bucket" {
+		s.URL = bucketURL(s.Port)
+	}
 	if v := cfg["restart_on_crash"]; v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -167,6 +197,12 @@ func resolve(s service) (service, error) {
 			return s, fmt.Errorf("invalid memory_limit %q (use 0 for unlimited or a positive number of MB)", v)
 		}
 		s.MemoryLimitMB = mb
+	}
+	if v := cfg["cron"]; v != "" {
+		if _, err := nextCron(v, time.Now()); err != nil {
+			return s, err
+		}
+		s.Cron, s.Port = v, 0
 	}
 	envRaw, err := os.ReadFile(envFilePath(s.Name))
 	if err != nil {

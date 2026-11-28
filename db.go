@@ -205,7 +205,7 @@ func cmdDBAdd(args []string) error {
 		_ = stopProcess(pid)
 		return err
 	}
-	if err := waitForDB(&s, 20*time.Second); err != nil {
+	if err := waitForService(&s, 20*time.Second); err != nil {
 		_ = stopProcess(pid)
 		_ = os.RemoveAll(dir)
 		return err
@@ -397,8 +397,8 @@ func choosePort(preferred int, forced bool) (int, error) {
 	return 0, fmt.Errorf("no free port found near %d; choose one with --port", preferred)
 }
 
-// waitForDB waits for our own process to serve the port, not just any listener.
-func waitForDB(s *service, timeout time.Duration) error {
+// waitForService waits for our own process to serve the port, not just any listener.
+func waitForService(s *service, timeout time.Duration) error {
 	addr := fmt.Sprintf("127.0.0.1:%d", s.Port)
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {

@@ -17,6 +17,8 @@ type service struct {
 	StartCmd       string            `json:"startCmd"`
 	Port           int               `json:"port"`
 	PID            int               `json:"pid"`
+	RootDir        string            `json:"rootDir,omitempty"`
+	Cron           string            `json:"cron,omitempty"`
 	RestartOnCrash bool              `json:"restartOnCrash,omitempty"`
 	MemoryLimitMB  int               `json:"memoryLimitMB,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
@@ -39,12 +41,15 @@ func serviceDir(name string) string {
 	return filepath.Join(rootDir(), "services", name)
 }
 
+func repoWorkDir(s service) string {
+	return filepath.Join(serviceDir(s.Name), "repo", s.RootDir)
+}
+
 func serviceWorkDir(s service) string {
-	dir := serviceDir(s.Name)
-	if s.Kind == "db" {
-		return dir
+	if s.Kind == "db" || s.Kind == "bucket" {
+		return serviceDir(s.Name)
 	}
-	return filepath.Join(dir, "repo")
+	return repoWorkDir(s)
 }
 
 func saveService(s service) error {
