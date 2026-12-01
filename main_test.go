@@ -180,6 +180,7 @@ func TestExpandEnvRefs(t *testing.T) {
 		{Name: "postgres", Kind: "db", URL: "postgres://u:p@localhost:5433/postgres"},
 		{Name: "my-app", URL: "https://example.com/app.git"},
 		{Name: "photos", Kind: "bucket", URL: "http://localhost:9000"},
+		{Name: "My_Photos", Kind: "bucket", URL: "http://localhost:9001"},
 	} {
 		if err := saveService(s); err != nil {
 			t.Fatal(err)
@@ -188,17 +189,25 @@ func TestExpandEnvRefs(t *testing.T) {
 	got := expandEnvRefs(map[string]string{
 		"DATABASE_URL": "$POSTGRES_URL$",
 		"BUCKET_URL":   "$PHOTOS_URL$",
+		"BUCKET":       "$PHOTOS_BUCKET$",
+		"BUCKET_UPPER": "$MY_PHOTOS_BUCKET$",
+		"BUCKET_LOWER": "$photos_bucket$",
 		"NESTED":       "prefix=$MY-APP_URL$ suffix",
 		"LOWER":        "$postgres_url$",
 		"UNKNOWN":      "$NOPE_URL$",
+		"NOT_BUCKET":   "$POSTGRES_BUCKET$",
 		"PLAIN":        "unchanged",
 	})
 	want := map[string]string{
 		"DATABASE_URL": "postgres://u:p@localhost:5433/postgres",
 		"BUCKET_URL":   "http://localhost:9000",
+		"BUCKET":       "photos",
+		"BUCKET_UPPER": "my-photos",
+		"BUCKET_LOWER": "photos",
 		"NESTED":       "prefix=https://example.com/app.git suffix",
 		"LOWER":        "postgres://u:p@localhost:5433/postgres",
 		"UNKNOWN":      "$NOPE_URL$",
+		"NOT_BUCKET":   "$POSTGRES_BUCKET$",
 		"PLAIN":        "unchanged",
 	}
 	for k, v := range want {

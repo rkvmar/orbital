@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,58 +12,82 @@ import (
 
 func TestBucketHandler(t *testing.T) {
 	dir := t.TempDir()
-	h := bucketHandler(dir)
-
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/photos/cat.txt", strings.NewReader("meow")))
-	if w.Code != http.StatusCreated {
-		t.Fatalf("PUT = %d: %s", w.Code, w.Body.String())
+	h, err := bucketHandler("photos", dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(dir, "photos", "cat.txt")); err != nil || string(got) != "meow" {
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	do := func(method, target, body string) (*http.Response, string) {
+		req, err := http.NewRequest(method, ts.URL+target, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, string(b)
+	}
+
+	resp, body := do(http.MethodPut, "/photos/a/cat.txt", "meow")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT = %d: %s", resp.StatusCode, body)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "a", "cat.txt")); err != nil || string(got) != "meow" {
 		t.Fatalf("stored file = %q, %v", got, err)
 	}
 
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/photos/cat.txt", nil))
-	if w.Code != http.StatusOK || w.Body.String() != "meow" {
-		t.Fatalf("GET = %d %q", w.Code, w.Body.String())
+	resp, body = do(http.MethodGet, "/photos/a/cat.txt", "")
+	if resp.StatusCode != http.StatusOK || body != "meow" {
+		t.Fatalf("GET = %d %q", resp.StatusCode, body)
 	}
 
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "photos/") {
-		t.Fatalf("listing = %d %q", w.Code, w.Body.String())
+	resp, _ = do(http.MethodHead, "/photos/a/cat.txt", "")
+	if resp.StatusCode != http.StatusOK || resp.ContentLength != 4 {
+		t.Fatalf("HEAD = %d, length %d", resp.StatusCode, resp.ContentLength)
 	}
 
-	// Keys are normalized against the bucket root, so ".." can never escape it.
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/../../../outside.txt", strings.NewReader("no")))
-	if w.Code != http.StatusCreated {
-		t.Fatalf("PUT with .. = %d: %s", w.Code, w.Body.String())
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "outside.txt")); !os.IsNotExist(err) {
-		t.Fatalf("wrote outside the bucket: %v", err)
+	resp, body = do(http.MethodGet, "/photos?list-type=2&prefix=a/", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "<Key>a/cat.txt</Key>") {
+		t.Fatalf("list = %d %q", resp.StatusCode, body)
 	}
 
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/..", strings.NewReader("no")))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("PUT /.. = %d, want 400", w.Code)
+	// The server exposes one bucket only: the service name, lowercased.
+	resp, body = do(http.MethodGet, "/other/a/cat.txt", "")
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, "NoSuchBucket") {
+		t.Fatalf("wrong bucket = %d %q", resp.StatusCode, body)
 	}
 
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/photos/cat.txt", nil))
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST = %d, want 405", w.Code)
+	// Object keys are confined to the bucket directory, even with "..".
+	do(http.MethodPut, "/photos/../outside.txt", "no")
+	if exists(filepath.Join(filepath.Dir(dir), "outside.txt")) {
+		t.Fatal("wrote outside the bucket")
 	}
 
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/photos/cat.txt", nil))
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("DELETE = %d", w.Code)
+	resp, body = do(http.MethodDelete, "/photos/a/cat.txt", "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE = %d: %s", resp.StatusCode, body)
 	}
-	if exists(filepath.Join(dir, "photos", "cat.txt")) {
+	if exists(filepath.Join(dir, "a", "cat.txt")) {
 		t.Fatal("file survived delete")
+	}
+}
+
+func TestBucketName(t *testing.T) {
+	for in, want := range map[string]string{
+		"photos":    "photos",
+		"My_Photos": "my-photos",
+	} {
+		if got := bucketName(in); got != want {
+			t.Errorf("bucketName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -86,9 +111,12 @@ func TestBucketAddLifecycle(t *testing.T) {
 		s.PID <= 0 || !alive(s.PID) || !exists(s.DataDir) {
 		t.Fatalf("unexpected bucket service: %+v", s)
 	}
-	env := expandEnvRefs(map[string]string{"UPLOADS": "$PHOTOS_URL$"})
+	env := expandEnvRefs(map[string]string{"UPLOADS": "$PHOTOS_URL$", "BUCKET": "$PHOTOS_BUCKET$"})
 	if env["UPLOADS"] != s.URL {
 		t.Fatalf("$PHOTOS_URL$ = %q, want %q", env["UPLOADS"], s.URL)
+	}
+	if env["BUCKET"] != "photos" {
+		t.Fatalf("$PHOTOS_BUCKET$ = %q, want photos", env["BUCKET"])
 	}
 
 	// Config changes to the port must keep the URL used by $PHOTOS_URL$ in sync.

@@ -85,7 +85,7 @@ func usage() {
   orbital run <name>                run a service once in the foreground
   orbital remove <name>             delete a service
   orbital db add <type> [flags]     add a database as a service (installs binaries if needed)
-  orbital bucket add <name> [flags] add a file storage bucket
+  orbital bucket add <name> [flags] add an S3 bucket
   orbital proxy start               start the HTTPS reverse proxy for configured domains
 `)
 }

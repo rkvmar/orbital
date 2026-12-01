@@ -3,14 +3,16 @@ package main
 import (
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/johannesboyne/gofakes3"
+	"github.com/johannesboyne/gofakes3/backend/s3afero"
+	"github.com/spf13/afero"
 )
 
 const defaultBucketPort = 9000
@@ -19,63 +21,24 @@ func bucketURL(port int) string {
 	return fmt.Sprintf("http://localhost:%d", port)
 }
 
-// bucketHandler serves PUT/GET/DELETE of files under dir. Keys are URL paths.
-func bucketHandler(dir string) http.Handler {
-	files := http.FileServer(http.Dir(dir))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		read := r.Method == http.MethodGet || r.Method == http.MethodHead
-		if key == "" || key == "." || strings.Contains("/"+key+"/", "/../") {
-			if read {
-				files.ServeHTTP(w, r)
-			} else {
-				http.Error(w, "invalid key", http.StatusBadRequest)
-			}
-			return
-		}
-		full := filepath.Join(dir, filepath.FromSlash(key))
-		switch r.Method {
-		case http.MethodGet, http.MethodHead:
-			files.ServeHTTP(w, r)
-		case http.MethodPut:
-			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			tmp, err := os.CreateTemp(filepath.Dir(full), ".upload-*")
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			tmpName := tmp.Name()
-			if _, err := io.Copy(tmp, r.Body); err != nil {
-				tmp.Close()
-				os.Remove(tmpName)
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if err := tmp.Close(); err != nil {
-				os.Remove(tmpName)
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if err := os.Rename(tmpName, full); err != nil {
-				os.Remove(tmpName)
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-		case http.MethodDelete:
-			if err := os.Remove(full); err != nil {
-				http.Error(w, err.Error(), http.StatusNotFound)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		}
-	})
+// bucketName maps an orbital service name to a valid S3 bucket name.
+func bucketName(name string) string {
+	b := strings.ReplaceAll(strings.ToLower(name), "_", "-")
+	if len(b) > 63 {
+		b = strings.TrimRight(b[:63], "-")
+	}
+	return b
+}
+
+// bucketHandler serves dir as a single S3 bucket over the S3 protocol.
+// gofakes3 does not verify signatures, so this is for localhost use only.
+func bucketHandler(name, dir string) (http.Handler, error) {
+	fs := afero.NewBasePathFs(afero.NewOsFs(), dir)
+	backend, err := s3afero.SingleBucket(bucketName(name), fs, nil)
+	if err != nil {
+		return nil, err
+	}
+	return gofakes3.New(backend).Server(), nil
 }
 
 func cmdBucket(args []string) error {
@@ -101,6 +64,9 @@ func cmdBucketAdd(args []string) error {
 	}
 	if !validName.MatchString(name) {
 		return fmt.Errorf("invalid name %q (use letters, numbers, - and _)", name)
+	}
+	if len(bucketName(name)) < 3 {
+		return fmt.Errorf("bucket name %q is too short; use at least 3 characters", name)
 	}
 	if _, err := loadService(name); err == nil {
 		return fmt.Errorf("service %q already exists", name)
@@ -151,6 +117,8 @@ func cmdBucketAdd(args []string) error {
 		return err
 	}
 	fmt.Printf("Added bucket %s at %s (pid %d)\n", name, s.URL, s.PID)
+	fmt.Printf("S3: endpoint %s, bucket %q, any access key and secret\n", s.URL, bucketName(name))
+	fmt.Printf("Link: ENDPOINT=$%s_URL$ BUCKET=$%s_BUCKET$\n", strings.ToUpper(name), strings.ToUpper(name))
 	return nil
 }
 
@@ -174,6 +142,10 @@ func cmdBucketServe(args []string) error {
 		return fmt.Errorf("bucket %s has invalid port %d", s.Name, port)
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	h, err := bucketHandler(s.Name, s.DataDir)
+	if err != nil {
+		return err
+	}
 	fmt.Printf("Serving bucket %s at http://%s\n", s.Name, addr)
-	return http.ListenAndServe(addr, bucketHandler(s.DataDir))
+	return http.ListenAndServe(addr, h)
 }

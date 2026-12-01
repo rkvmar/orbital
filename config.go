@@ -84,9 +84,10 @@ func serializeEnv(env map[string]string) string {
 	return b.String()
 }
 
-var serviceURLRef = regexp.MustCompile(`(?i)\$([A-Za-z0-9][A-Za-z0-9_-]*_URL)\$`)
+var serviceRef = regexp.MustCompile(`(?i)\$([A-Za-z0-9][A-Za-z0-9_-]*_(?:URL|BUCKET))\$`)
 
-// expandEnvRefs resolves $SERVICE_URL$ placeholders against deployed services.
+// expandEnvRefs resolves $SERVICE_URL$ and $SERVICE_BUCKET$ placeholders
+// against deployed services.
 func expandEnvRefs(env map[string]string) map[string]string {
 	if len(env) == 0 {
 		return env
@@ -95,17 +96,20 @@ func expandEnvRefs(env map[string]string) map[string]string {
 	if err != nil {
 		return env
 	}
-	urls := make(map[string]string, len(services))
+	refs := make(map[string]string, len(services)*2)
 	for _, s := range services {
 		if s.URL != "" {
-			urls[strings.ToUpper(s.Name)+"_URL"] = s.URL
+			refs[strings.ToUpper(s.Name)+"_URL"] = s.URL
+		}
+		if s.Kind == "bucket" {
+			refs[strings.ToUpper(s.Name)+"_BUCKET"] = bucketName(s.Name)
 		}
 	}
 	out := make(map[string]string, len(env))
 	for k, v := range env {
-		out[k] = serviceURLRef.ReplaceAllStringFunc(v, func(ref string) string {
-			if url, ok := urls[strings.ToUpper(strings.Trim(ref, "$"))]; ok {
-				return url
+		out[k] = serviceRef.ReplaceAllStringFunc(v, func(ref string) string {
+			if val, ok := refs[strings.ToUpper(strings.Trim(ref, "$"))]; ok {
+				return val
 			}
 			return ref
 		})
