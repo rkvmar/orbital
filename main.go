@@ -26,6 +26,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "add":
+		err = cmdAdd(os.Args[2:])
 	case "launch":
 		err = cmdLaunch(os.Args[2:])
 	case "update":
@@ -74,6 +76,7 @@ func main() {
 
 func usage() {
 	fmt.Print(`Usage:
+  orbital add <git-url> [name]      clone and configure a service without building or starting
   orbital launch <git-url> [name]   clone, build and start a service
   orbital update <name>             rebuild/restart a service, or apply config to a database
   orbital config <name>             edit config.toml (blank = detected default)
@@ -91,8 +94,27 @@ func usage() {
 }
 
 func cmdLaunch(args []string) error {
+	url, name, err := parseDeployArgs(args)
+	if err != nil {
+		return err
+	}
+	return deploy(url, name, true)
+}
+
+func cmdAdd(args []string) error {
+	url, name, err := parseDeployArgs(args)
+	if err != nil {
+		return err
+	}
+	if _, err := loadService(name); err == nil {
+		return fmt.Errorf("service %q already exists; use orbital update %s or orbital remove %s first", name, name, name)
+	}
+	return deploy(url, name, false)
+}
+
+func parseDeployArgs(args []string) (string, string, error) {
 	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("usage: orbital launch <git-url> [name]")
+		return "", "", fmt.Errorf("usage: orbital <add|launch> <git-url> [name]")
 	}
 	url := args[0]
 	name := deriveName(url)
@@ -100,9 +122,9 @@ func cmdLaunch(args []string) error {
 		name = args[1]
 	}
 	if !validName.MatchString(name) {
-		return fmt.Errorf("invalid name %q (use letters, numbers, - and _)", name)
+		return "", "", fmt.Errorf("invalid name %q (use letters, numbers, - and _)", name)
 	}
-	return deploy(url, name)
+	return url, name, nil
 }
 
 func cmdUpdate(args []string) error {
@@ -127,7 +149,7 @@ func cmdUpdate(args []string) error {
 		fmt.Printf("Updated %s.\n", s.Name)
 		return nil
 	}
-	return deploy(s.URL, s.Name)
+	return deploy(s.URL, s.Name, true)
 }
 
 func cmdConfig(args []string) error {
@@ -149,7 +171,7 @@ func parsePort(raw string) (int, error) {
 	return port, nil
 }
 
-func deploy(url, name string) error {
+func deploy(url, name string, start bool) error {
 	dir := serviceDir(name)
 	cfgPath, epPath := configPath(name), envFilePath(name)
 	configRaw, _ := os.ReadFile(cfgPath)
@@ -204,6 +226,16 @@ func deploy(url, name string) error {
 	s, err = resolve(s)
 	if err != nil {
 		return err
+	}
+	if !start {
+		s.PID = 0
+		if err := saveService(s); err != nil {
+			return err
+		}
+		fmt.Printf("Added %s (%s).\n", name, s.Language)
+		fmt.Printf("Edit it with: orbital config %s; orbital env %s\n", name, name)
+		fmt.Printf("Then run: orbital update %s\n", name)
+		return nil
 	}
 	logPath := filepath.Join(dir, "log.txt")
 	if s.BuildCmd != "" {

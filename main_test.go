@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,42 @@ func TestDeriveName(t *testing.T) {
 		if got := deriveName(in); got != want {
 			t.Errorf("deriveName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestAdd(t *testing.T) {
+	t.Setenv("ORBITAL_HOME", t.TempDir())
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte("module demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "."},
+		{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "x"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", src}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	if err := cmdAdd([]string{src, "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadService("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PID != 0 {
+		t.Fatalf("add started a process: pid %d", s.PID)
+	}
+	for _, f := range []string{configPath("demo"), envFilePath("demo"), filepath.Join(serviceDir("demo"), "repo", "go.mod")} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("missing %s: %v", f, err)
+		}
+	}
+	if err := cmdAdd([]string{src, "demo"}); err == nil {
+		t.Fatal("add accepted an existing service")
 	}
 }
 

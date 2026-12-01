@@ -11,6 +11,7 @@ curl -LsSf https://raw.githubusercontent.com/rkvmar/orbital/main/install-remote.
 ## Usage
 
 ```sh
+orbital add <git-url> [name]
 orbital launch <git-url> [name]
 orbital update <name>
 orbital config <name>
