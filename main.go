@@ -171,7 +171,7 @@ func parsePort(raw string) (int, error) {
 	return port, nil
 }
 
-func deploy(url, name string, start bool) error {
+func deploy(url, name string, start bool) (err error) {
 	dir := serviceDir(name)
 	cfgPath, epPath := configPath(name), envFilePath(name)
 	configRaw, _ := os.ReadFile(cfgPath)
@@ -187,8 +187,30 @@ func deploy(url, name string, start bool) error {
 			_ = stopProcess(old.PID)
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return err
+	// Reject a bad .env before touching the existing service.
+	if len(envRaw) > 0 {
+		if _, err := parseEnvFile(string(envRaw)); err != nil {
+			return err
+		}
+	}
+	// Move the old service aside so a failed clone/build leaves it recoverable.
+	backup := ""
+	if _, statErr := os.Stat(dir); statErr == nil {
+		backup = dir + ".old"
+		_ = os.RemoveAll(backup)
+		if err := os.Rename(dir, backup); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil {
+				_ = os.RemoveAll(dir)
+				if rerr := os.Rename(backup, dir); rerr != nil {
+					err = fmt.Errorf("%w (could not restore old %s: %v)", err, name, rerr)
+				}
+			} else {
+				_ = os.RemoveAll(backup)
+			}
+		}()
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

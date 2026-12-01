@@ -22,8 +22,8 @@ func TestDeriveName(t *testing.T) {
 	}
 }
 
-func TestAdd(t *testing.T) {
-	t.Setenv("ORBITAL_HOME", t.TempDir())
+func testRepo(t *testing.T) string {
+	t.Helper()
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte("module demo\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -37,6 +37,12 @@ func TestAdd(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+	return src
+}
+
+func TestAdd(t *testing.T) {
+	t.Setenv("ORBITAL_HOME", t.TempDir())
+	src := testRepo(t)
 
 	if err := cmdAdd([]string{src, "demo"}); err != nil {
 		t.Fatal(err)
@@ -55,6 +61,28 @@ func TestAdd(t *testing.T) {
 	}
 	if err := cmdAdd([]string{src, "demo"}); err == nil {
 		t.Fatal("add accepted an existing service")
+	}
+}
+
+func TestUpdateKeepsServiceOnBadEnv(t *testing.T) {
+	t.Setenv("ORBITAL_HOME", t.TempDir())
+	src := testRepo(t)
+	if err := cmdAdd([]string{src, "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envFilePath("demo"), []byte("GOOD=1\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgal+Eu/HoLfvN3Rgv\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdUpdate([]string{"demo"}); err == nil {
+		t.Fatal("update accepted a malformed .env")
+	}
+	if _, err := loadService("demo"); err != nil {
+		t.Fatalf("service lost after a failed update: %v", err)
+	}
+	for _, f := range []string{configPath("demo"), envFilePath("demo"), filepath.Join(serviceDir("demo"), "repo", "go.mod")} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("missing %s after a failed update: %v", f, err)
+		}
 	}
 }
 
