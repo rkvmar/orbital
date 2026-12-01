@@ -76,8 +76,13 @@ bin="$tmp/orbital"
   exit 1
 }
 
-mkdir -p "$dir"
-install -m 755 "$bin" "$dir/orbital"
+if [ -w "$dir" ]; then
+  mkdir -p "$dir"
+  install -m 755 "$bin" "$dir/orbital"
+else
+  sudo mkdir -p "$dir"
+  sudo install -m 755 "$bin" "$dir/orbital"
+fi
 printf 'Installed orbital to %s/orbital\n' "$dir"
 
 case ":${PATH}:" in
