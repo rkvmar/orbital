@@ -284,19 +284,19 @@ func TestExpandEnvRefs(t *testing.T) {
 
 func TestStartScript(t *testing.T) {
 	s := service{StartCmd: "./app"}
-	if got := startScript(s); !strings.Contains(got, "./app") || strings.Contains(got, "ps -Axo") {
+	if got := startScript(s); !strings.Contains(got, "./app") || strings.Contains(got, "ps -A") {
 		t.Fatalf("startScript with no options = %q", got)
 	}
 	s.MemoryLimitMB = 256
 	script := startScript(s)
-	for _, want := range []string{"./app &", "ps -Axo pgid=,rss=", "262144", "kill -9", "wait \"$pid\""} {
+	for _, want := range []string{"./app &", "ps -A -o pgid=,rss=", "262144", "kill -9", "wait \"$pid\""} {
 		if !strings.Contains(script, want) {
 			t.Errorf("startScript missing %q: %q", want, script)
 		}
 	}
 	s.RestartOnCrash = true
 	script = startScript(s)
-	for _, want := range []string{"trap 'exit 0' TERM INT", "while :; do", "code=$?", "sleep 1", "done", "ps -Axo pgid=,rss="} {
+	for _, want := range []string{"trap 'exit 0' TERM INT", "while :; do", "code=$?", "sleep 1", "done", "ps -A -o pgid=,rss="} {
 		if !strings.Contains(script, want) {
 			t.Errorf("startScript missing %q: %q", want, script)
 		}

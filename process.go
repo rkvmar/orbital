@@ -53,10 +53,10 @@ func startScript(s service) string {
 pid=$!
 while kill -0 "$pid" 2>/dev/null; do
   [ "$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')" = "Z" ] && break
-  rss=$(ps -Axo pgid=,rss= | awk -v g="$$" '$1==g {s+=$2} END {print s+0}')
+  rss=$(ps -A -o pgid=,rss= 2>/dev/null | awk -v g="$$" '$1==g {s+=$2} END {print s+0}')
   if [ "$rss" -gt %d ]; then
     echo "orbital: memory limit exceeded (${rss}KB > %dKB), killing process" >&2
-    for p in $(ps -Axo pid=,pgid= | awk -v g="$$" '$2==g && $1!=g {print $1}'); do
+    for p in $(ps -A -o pid=,pgid= 2>/dev/null | awk -v g="$$" '$2==g && $1!=g {print $1}'); do
       kill -9 "$p" 2>/dev/null
     done
     break
